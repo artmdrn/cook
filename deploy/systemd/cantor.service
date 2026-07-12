@@ -1,0 +1,10 @@
+[Unit]
+Description=Cantor recipe-to-song podcast run
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/cantor
+EnvironmentFile=/opt/cantor/.env
+ExecStart=/opt/cantor/.venv/bin/recipe-songcast run-once

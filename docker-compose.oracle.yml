@@ -1,0 +1,19 @@
+services:
+  suno-api:
+    image: node:20-bookworm
+    working_dir: /opt/suno-api
+    command: >
+      sh -lc "test -d .git || git clone https://github.com/gcui-art/suno-api.git . &&
+      npm install && npm run dev"
+    ports:
+      - "127.0.0.1:3000:3000"
+    env_file:
+      - .env.suno
+    volumes:
+      - suno-api-src:/opt/suno-api
+      - suno-api-public:/opt/suno-api/public
+    restart: unless-stopped
+
+volumes:
+  suno-api-src:
+  suno-api-public:

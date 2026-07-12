@@ -1,0 +1,31 @@
+[project]
+name = "recipe-songcast"
+version = "0.1.0"
+description = "Pipeline that turns Telegram recipe posts into AI lyrics, Suno songs, and a podcast RSS feed."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "anthropic>=0.40.0",
+  "feedgen>=1.0.0",
+  "jinja2>=3.1.0",
+  "pydantic>=2.8.0",
+  "pydantic-settings>=2.4.0",
+  "python-dateutil>=2.9.0",
+  "python-dotenv>=1.0.0",
+  "requests>=2.32.0",
+  "telethon>=1.36.0",
+]
+
+[project.scripts]
+recipe-songcast = "recipe_songcast.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff]
+line-length = 100
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
