@@ -1,112 +1,167 @@
+"""
+Turns a brief into public/<telegram id>.mp3.
+
+Suno has no public API. By default a person makes the song (see `_from_inbox`); the gateways
+are for people who run gcui-art/suno-api or something of their own.
+"""
+
+import shutil
 import time
+from collections.abc import Callable
 from pathlib import Path
-from urllib.parse import urlparse
 
 import requests
 
-from .config import Settings
-from .models import SongAsset, SongBrief
+from .config import ConfigError, Settings
+from .models import Draft
 
 
-def create_song(brief: SongBrief, settings: Settings) -> SongAsset:
-    """Create a Suno song through the configured self-hosted gateway.
+class SongFailedError(RuntimeError):
+    """This generation will never finish; a new one is needed."""
 
-    The default provider is gcui-art/suno-api, an unofficial self-hosted project
-    that exposes /api/custom_generate and /api/get. A generic /songs adapter is
-    still supported for future replacement.
+
+def create_song(
+    draft: Draft, settings: Settings, save: Callable[[], None]
+) -> tuple[Path, int | None] | None:
     """
-    if not settings.suno_api_base_url:
-        raise RuntimeError("SUNO_API_BASE_URL is required to create songs")
-    if settings.suno_provider != "gcui-art/suno-api" and not settings.suno_api_key:
-        raise RuntimeError("SUNO_API_KEY is required for the generic Suno gateway")
-
-    if settings.suno_provider == "gcui-art/suno-api":
-        data = _create_with_gcui_gateway(brief, settings)
-    else:
-        data = _create_with_generic_gateway(brief, settings)
-
-    audio_path = data.get("audio_path")
-    audio_url = data.get("audio_url")
-    if audio_path:
-        return SongAsset(
-            title=brief.title,
-            audio_path=Path(audio_path),
-            duration_seconds=data.get("duration_seconds"),
-        )
-    if not audio_url:
-        raise RuntimeError("Suno gateway response must include audio_path or audio_url")
-
+    Returns (audio file, duration in seconds if known), or None while waiting for a person.
+    Calls save() as soon as a paid generation has started, so that it can be picked up again.
+    """
     settings.output_dir.mkdir(parents=True, exist_ok=True)
-    target = settings.output_dir / f"{_slugify(brief.title)}.mp3"
-    audio = requests.get(audio_url, timeout=300)
-    audio.raise_for_status()
-    target.write_bytes(audio.content)
-    return SongAsset(
-        title=brief.title,
-        audio_path=target,
-        duration_seconds=data.get("duration_seconds"),
-    )
+    target = settings.output_dir / f"{draft.post.telegram_id}.mp3"
+
+    if settings.suno_provider == "manual":
+        return _from_inbox(draft, settings, target)
+
+    if not settings.suno_api_base_url:
+        raise ConfigError(f"SUNO_API_BASE_URL is required for SUNO_PROVIDER={settings.suno_provider}")
+    if settings.suno_provider == "generic":
+        audio_url, duration = _generic_gateway(draft, settings)
+    else:
+        audio_url, duration = _gcui_gateway(draft, settings, save)
+
+    _download(audio_url, target)
+    return target, duration
 
 
-def _create_with_gcui_gateway(brief: SongBrief, settings: Settings) -> dict:
+def _from_inbox(draft: Draft, settings: Settings, target: Path) -> tuple[Path, None] | None:
+    settings.inbox_dir.mkdir(parents=True, exist_ok=True)
+    song = settings.inbox_dir / target.name
+    note = song.with_suffix(".md")
+    if song.exists():
+        if time.time() - song.stat().st_mtime < 30:
+            return None  # may still be uploading
+        _check_is_audio(song)
+        shutil.move(song, target)
+        target.chmod(0o644)
+        note.unlink(missing_ok=True)
+        return target, None
+
+    if not note.exists():
+        brief = draft.brief
+        note.write_text(
+            f"# {brief.title}\n\n"
+            f"Рецепт: {draft.post.url}\n\n"
+            f"1. Suno → Create → Custom: вставь название, стиль и текст.\n"
+            f"2. Скачай MP3 и положи рядом с этим файлом под именем `{song.name}`.\n"
+            f"3. Следующий запуск опубликует выпуск и удалит этот файл.\n\n"
+            f"Не хочешь этот выпуск? `recipe-songcast skip {draft.post.telegram_id}`\n\n"
+            f"## Style\n\n{brief.style_prompt}\n\n## Lyrics\n\n{brief.lyrics}\n",
+            encoding="utf-8",
+        )
+    return None
+
+
+def _headers(settings: Settings) -> dict[str, str]:
+    return {"Authorization": f"Bearer {settings.suno_api_key}"} if settings.suno_api_key else {}
+
+
+def _gcui_gateway(
+    draft: Draft, settings: Settings, save: Callable[[], None]
+) -> tuple[str, int | None]:
     base_url = str(settings.suno_api_base_url).rstrip("/")
-    headers = {"Content-Type": "application/json"}
-    if settings.suno_api_key:
-        headers["Authorization"] = f"Bearer {settings.suno_api_key}"
 
-    response = requests.post(
-        f"{base_url}/api/custom_generate",
-        headers=headers,
-        json={
-            "prompt": brief.lyrics,
-            "tags": brief.style_prompt,
-            "title": brief.title,
-            "make_instrumental": False,
-            "wait_audio": False,
-        },
-        timeout=120,
-    )
-    response.raise_for_status()
-    submitted = response.json()
-    ids = ",".join(item["id"] for item in submitted if item.get("id"))
-    if not ids:
-        raise RuntimeError("gcui-art/suno-api did not return generation ids")
+    if not draft.clip_ids:
+        response = requests.post(
+            f"{base_url}/api/custom_generate",
+            headers=_headers(settings),
+            json={
+                "prompt": draft.brief.lyrics,
+                "tags": draft.brief.style_prompt,
+                "title": draft.brief.title,
+                "make_instrumental": False,
+                "wait_audio": False,
+            },
+            timeout=120,
+        )
+        response.raise_for_status()
+        draft.clip_ids = [item["id"] for item in response.json() if item.get("id")]
+        if not draft.clip_ids:
+            raise RuntimeError("the Suno gateway did not return generation ids")
+        save()
 
     for _ in range(settings.suno_poll_attempts):
-        poll = requests.get(f"{base_url}/api/get?ids={ids}", headers=headers, timeout=60)
+        poll = requests.get(
+            f"{base_url}/api/get",
+            params={"ids": ",".join(draft.clip_ids)},
+            headers=_headers(settings),
+            timeout=60,
+        )
         poll.raise_for_status()
         clips = poll.json()
-        ready = [
-            clip
-            for clip in clips
-            if clip.get("audio_url") and clip.get("status") in {"streaming", "complete"}
-        ]
-        if ready:
-            return {
-                "audio_url": ready[0]["audio_url"],
-                "duration_seconds": ready[0].get("duration"),
-            }
+        # "streaming" clips already have a URL, but the file behind it is still growing.
+        for clip in clips:
+            if clip.get("status") == "complete" and clip.get("audio_url"):
+                return clip["audio_url"], _seconds(clip.get("duration"))
+        if clips and all(clip.get("status") == "error" for clip in clips):
+            draft.clip_ids = []
+            raise SongFailedError(f"Suno could not make this song: {clips[0].get('error_message')}")
         time.sleep(settings.suno_poll_interval_seconds)
-    raise TimeoutError("Timed out waiting for Suno audio_url from gcui-art/suno-api")
+    raise TimeoutError("the song is not ready yet; the next run will look for it again")
 
 
-def _create_with_generic_gateway(brief: SongBrief, settings: Settings) -> dict:
+def _generic_gateway(draft: Draft, settings: Settings) -> tuple[str, int | None]:
     response = requests.post(
         f"{str(settings.suno_api_base_url).rstrip('/')}/songs",
-        headers={"Authorization": f"Bearer {settings.suno_api_key}"},
+        headers=_headers(settings),
         json={
-            "title": brief.title,
-            "lyrics": brief.lyrics,
-            "style": brief.style_prompt,
-            "tags": brief.tags,
+            "title": draft.brief.title,
+            "lyrics": draft.brief.lyrics,
+            "style": draft.brief.style_prompt,
+            "tags": draft.brief.tags,
         },
-        timeout=120,
+        timeout=600,
     )
     response.raise_for_status()
-    return response.json()
+    data = response.json()
+    if not data.get("audio_url"):
+        raise RuntimeError("the Suno gateway response has no audio_url")
+    return data["audio_url"], _seconds(data.get("duration_seconds"))
 
 
-def _slugify(value: str) -> str:
-    parsed = urlparse(value)
-    text = parsed.path if parsed.scheme else value
-    return "".join(ch.lower() if ch.isalnum() else "-" for ch in text).strip("-") or "song"
+def _download(url: str, target: Path) -> None:
+    partial = target.with_suffix(".part")
+    with requests.get(url, timeout=120, stream=True) as response:
+        response.raise_for_status()
+        with partial.open("wb") as file:
+            for chunk in response.iter_content(1 << 16):
+                file.write(chunk)
+    _check_is_audio(partial)
+    partial.replace(target)
+
+
+def _check_is_audio(path: Path) -> None:
+    """An error page saved as .mp3 would go out to every subscriber."""
+    with path.open("rb") as file:
+        head = file.read(3)
+    is_mp3 = head == b"ID3" or (len(head) >= 2 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0)
+    if not is_mp3:
+        raise RuntimeError(f"{path.name} is not an MP3 file")
+
+
+def _seconds(value: object) -> int | None:
+    """Gateways report 183, 183.4, "183.4", or nothing."""
+    try:
+        return round(float(value)) or None  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None

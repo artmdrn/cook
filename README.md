@@ -1,65 +1,67 @@
 # Cantor
 
-Pipeline for turning Russian recipe-like posts from [`@ne_meshaite_ya_em`](https://t.me/ne_meshaite_ya_em) into AI-generated songs and publishing them as a podcast feed at `https://cantor.m-d-r-n.com/feed.xml`.
+<img src="src/recipe_songcast/cover.jpg" alt="A pot whose steam is a musical stave" width="220" align="right">
 
-## What it does
+A podcast of sung recipes. Cantor reads the Telegram channel
+[`@ne_meshaite_ya_em`](https://t.me/ne_meshaite_ya_em), has Claude turn each recipe into Russian lyrics,
+and publishes the finished songs as a podcast feed.
 
-1. Fetches recent Telegram posts from the configured recipe channel.
-2. Keeps posts that look like recipes and skips channel chatter.
-3. Sends each new recipe-like post to Claude to create Russian:
-   - a song title,
-   - recipe summary,
-   - original lyrics,
-   - a Suno style prompt that matches the recipe,
-   - podcast episode copy and tags.
-4. Sends the lyrics and style prompt to a self-hosted Suno gateway based on `gcui-art/suno-api`.
-5. Stores generated audio in `public/` and writes an RSS podcast feed at `public/feed.xml`.
-6. Persists processed Telegram IDs in `state/episodes.json` to avoid duplicate episodes.
-
-## Configuration
-
-Copy `.env.example` to `.env` and fill in secrets.
-
-Required for Telegram:
-
-- `TELEGRAM_API_ID`
-- `TELEGRAM_API_HASH`
-
-Required for Claude:
-
-- `ANTHROPIC_API_KEY`
-
-Required for song generation:
-
-- `SUNO_API_BASE_URL`
-- `SUNO_API_KEY`
-
-Deployment/public feed:
-
-- `PUBLIC_BASE_URL=https://cantor.m-d-r-n.com`.
-- `PROJECT_NAME=Cantor`.
-
-## Local run
-
-```bash
-python -m venv .venv
-. .venv/bin/activate
-pip install -e .
-cp .env.example .env
-recipe-songcast run-once
+```
+Telegram post → is it a recipe? → lyrics and style (Claude) → song (Suno) → feed.xml
 ```
 
-Telegram may ask for an interactive login on the first run. Run it once locally or on Oracle to create the session file, then persist `.cache/telegram.session` as a deployment secret or mounted file.
+Suno has no public API, so by default you make the song yourself: Cantor leaves the lyrics in `inbox/`,
+you drop the MP3 next to them. [Other ways](docs/deployment.md).
 
-## Publishing with Cloudflare
+## Try it
 
-The generated site is static: audio files plus `feed.xml` in `public/`. Good deployment options are:
+Python 3.11 or newer.
 
-- Cloudflare Pages from this repository's `public/` build output.
-- An Oracle cron job that runs `recipe-songcast run-once`, then uploads `public/` to R2 or a Pages deployment hook.
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e .
+cp .env.example .env
+```
 
-## Open questions before production
+Fill in `.env`:
 
-- Podcast artwork.
-- Exact Cloudflare serving target for `cantor.m-d-r-n.com` (Pages, R2, or Oracle origin).
-- Suno account cookie and 2Captcha/ruCaptcha key for the self-hosted gateway.
+| Setting | Where to get it |
+| --- | --- |
+| `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | <https://my.telegram.org> → API development tools |
+| `ANTHROPIC_API_KEY` | <https://platform.claude.com> → API keys (paid, one short request per recipe) |
+
+```bash
+recipe-songcast login       # phone number and code, once
+recipe-songcast run-once    # writes inbox/<number>.md for new recipes
+```
+
+Make a song from one of those files, save it as `inbox/<number>.mp3`, and run `run-once` again: the
+episode is in `public/feed.xml`.
+
+[Put it on a server](docs/deploy-now.md) to have it run every hour at `cantor.m-d-r-n.com`.
+
+## Commands
+
+| | |
+| --- | --- |
+| `run-once` | pick up new recipes, publish finished songs |
+| `skip <number>` | never make this episode |
+| `retry` | try again what failed three times or was skipped |
+| `write-feed` | write `feed.xml` again, for example after changing the description |
+
+Every paid step is saved at once, so an interrupted run continues where it stopped and never pays twice
+for the same lyrics.
+
+To change the cover, replace `public/cover.jpg` (square, 1400 to 3000 pixels).
+
+## Before you go public
+
+- Ask the channel's author, unless that is you: the episodes are built on their texts.
+- Check in [Suno's terms](https://suno.com/terms) that your plan lets you publish the songs.
+
+## Development
+
+```bash
+pip install -e '.[dev]'
+pytest && ruff check .
+```

@@ -1,10 +1,15 @@
 [Unit]
-Description=Cantor recipe-to-song podcast run
+Description=Cantor: turn new recipes into podcast episodes
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 Type=oneshot
-WorkingDirectory=/opt/cantor
-EnvironmentFile=/opt/cantor/.env
-ExecStart=/opt/cantor/.venv/bin/recipe-songcast run-once
+# @…@ is filled in by scripts/deploy_oracle.sh. Settings come from .env in this folder.
+User=@USER@
+WorkingDirectory=@PATH@
+ExecStart=@PATH@/.venv/bin/recipe-songcast run-once
+TimeoutStartSec=50min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full

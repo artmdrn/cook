@@ -1,65 +1,56 @@
-# Deploy Cantor now
+# Put Cantor on a server
 
-This repository now includes deployment scripts, but the deployment itself requires secrets and target details that are not present in this container.
+You need a small Linux server (a free Oracle Cloud VM is enough) with Python 3.11 or newer, and SSH
+access to it with `sudo`.
 
-## Required values
+## 1. Point the name at the server
 
-Oracle:
-
-- `ORACLE_HOST`, for example `ubuntu@203.0.113.10`.
-- SSH key or agent access from the machine running `scripts/deploy_oracle.sh`.
-- Production `.env` values: Telegram API ID/hash, Anthropic key, and `PUBLIC_BASE_URL=https://cantor.m-d-r-n.com`.
-- Production `.env.suno` values: `SUNO_COOKIE` and `TWOCAPTCHA_KEY`.
-
-Cloudflare:
-
-- `CF_API_TOKEN` with DNS edit access for `m-d-r-n.com`.
-- `CF_ZONE_ID` for the `m-d-r-n.com` zone.
-- `CANTOR_DNS_CONTENT`, either the Oracle public IP for an `A` record or a canonical hostname for a `CNAME` record.
-
-## Deploy Oracle
+In Cloudflare DNS for `m-d-r-n.com`, add an `A` record `cantor` with the server's IP. Or:
 
 ```bash
-export ORACLE_HOST=ubuntu@YOUR_ORACLE_IP
-./scripts/deploy_oracle.sh
-```
-
-The script copies this repository to `/opt/cantor`, installs the package, creates `.env` and `.env.suno` from examples if they are missing, starts the Suno gateway when Docker is available, and installs the systemd unit/timer.
-
-After filling `/opt/cantor/.env` and `/opt/cantor/.env.suno` on Oracle, start a run:
-
-```bash
-sudo systemctl start cantor.service
-sudo systemctl status cantor.service
-sudo systemctl start cantor.timer
-```
-
-## Configure Cloudflare DNS
-
-For an Oracle public IP:
-
-```bash
-export CF_API_TOKEN=...
+export CF_API_TOKEN=...            # permission: Zone → DNS → Edit, for m-d-r-n.com only
 export CF_ZONE_ID=...
-export CANTOR_DNS_TYPE=A
-export CANTOR_DNS_CONTENT=YOUR_ORACLE_IP
+export CANTOR_DNS_CONTENT=YOUR_SERVER_IP
+export CANTOR_DNS_PROXIED=false    # so that certbot can get a certificate in step 3
 ./scripts/configure_cloudflare_dns.sh
 ```
 
-For a hostname target:
+## 2. Deploy
 
 ```bash
-export CF_API_TOKEN=...
-export CF_ZONE_ID=...
-export CANTOR_DNS_TYPE=CNAME
-export CANTOR_DNS_CONTENT=target.example.com
-./scripts/configure_cloudflare_dns.sh
+ssh ubuntu@YOUR_SERVER_IP sudo apt install -y python3-venv nginx certbot python3-certbot-nginx
+ORACLE_HOST=ubuntu@YOUR_SERVER_IP ./scripts/deploy_oracle.sh
 ```
 
-## Verify
+This copies the code to `/opt/cantor`, installs it, and adds a systemd timer and an nginx site. Run it
+again to update. It never touches `.env`, `inbox/`, `public/` or `state/` on the server.
+
+Oracle blocks ports 80 and 443 twice: open them in the VM's security list and in its own `iptables`.
+
+## 3. Finish on the server
+
+```bash
+cd /opt/cantor
+nano .env
+.venv/bin/recipe-songcast login            # phone number and code, once
+sudo certbot --nginx -d cantor.m-d-r-n.com
+sudo systemctl start cantor.service        # first run
+sudo systemctl enable --now cantor.timer   # from now on, every hour
+```
+
+## 4. Check
 
 ```bash
 curl -I https://cantor.m-d-r-n.com/feed.xml
-systemctl status cantor.timer
-journalctl -u cantor.service -n 100 --no-pager
+systemctl list-timers cantor.timer
+journalctl -u cantor.service -n 50 --no-pager
 ```
+
+Paste the feed address into a podcast app. When it looks right, submit it to
+[Apple Podcasts](https://podcastsconnect.apple.com) and
+[Spotify](https://creators.spotify.com). Both send a code to `PODCAST_OWNER_EMAIL`.
+
+## Back up
+
+Everything you cannot make again is in `/opt/cantor/state` and `/opt/cantor/public`.
+`.cache/telegram.session` opens your Telegram account: do not copy it around.

@@ -1,21 +1,23 @@
+import re
+
 from .models import RecipePost
 
-RECIPE_KEYWORDS = {
-    "ингредиенты", "рецепт", "приготов", "нареж", "смеш", "добав", "запек",
-    "вар", "жар", "ложк", "грам", "гр", "мл", "соль", "перец", "масло",
-    "мука", "сахар", "яйц", "минут", "духовк", "сковород", "кастрюл",
-}
+# Word beginnings: "вар" must match "варить", not "товар".
+COOKING_WORDS = re.compile(
+    r"\b(ингредиент|рецепт|пригото|нареж|наруб|смеш|добав|запек|выпек|вари|отвар|свар|жар|обжар|"
+    r"туш|ложк|сол[ьи]|посол|перец|перц|масл|мук[аиу]|сахар|яйц|яиц|духовк|сковород|кастрюл|"
+    r"тест[оа]|сливк|чеснок|лук)\w*"
+)
+MEASUREMENT = re.compile(
+    r"\d\s*(г|гр|грамм\w*|кг|мл|л|шт|мин|минут\w*|°|градус\w*|(ст|ч)\.?\s*л|стакан\w*)(?!\w)"
+)
 
 
 def is_recipe_like(post: RecipePost) -> bool:
-    """Return True for posts that look like recipes, not channel chatter.
-
-    The Telegram source is Russian-first, so this intentionally uses Russian
-    cooking stems plus simple structure signals. It is conservative enough to
-    skip obvious announcements while still processing terse recipe posts.
     """
-    text = post.text.lower()
-    keyword_hits = sum(1 for keyword in RECIPE_KEYWORDS if keyword in text)
-    has_measurement = any(unit in text for unit in (" г", "гр", " мл", "ст. л", "ч. л", "°", "мин"))
-    has_steps = any(marker in text for marker in ("1.", "2.", "•", "- ", "\n"))
-    return keyword_hits >= 2 or (keyword_hits >= 1 and has_measurement and has_steps)
+    A cheap first look that saves asking Claude about obvious chatter. It only needs to be
+    roughly right: Claude has the final say through SongBrief.is_recipe.
+    """
+    text = post.text.lower().replace("ё", "е")
+    stems = {match[1] for match in COOKING_WORDS.finditer(text)}
+    return len(stems) >= 3 or (len(stems) >= 2 and MEASUREMENT.search(text) is not None)

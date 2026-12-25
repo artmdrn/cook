@@ -1,19 +1,28 @@
+# Optional and unofficial: read docs/deployment.md first.
 services:
   suno-api:
     image: node:20-bookworm
     working_dir: /opt/suno-api
-    command: >
-      sh -lc "test -d .git || git clone https://github.com/gcui-art/suno-api.git . &&
-      npm install && npm run dev"
+    # The gateway holds your Suno session. SUNO_API_REF pins it to a commit you have looked at,
+    # so that a later change in someone else's repository never runs with your account.
+    command:
+      - sh
+      - -ec
+      - |
+        : "$${SUNO_API_REF:?set it in .env.suno}"
+        test -d .git || git clone https://github.com/gcui-art/suno-api.git .
+        git fetch -q origin && git checkout -q "$$SUNO_API_REF"
+        npm install
+        npx playwright install --with-deps chromium
+        npm run build
+        exec npm run start
     ports:
       - "127.0.0.1:3000:3000"
     env_file:
       - .env.suno
     volumes:
       - suno-api-src:/opt/suno-api
-      - suno-api-public:/opt/suno-api/public
-    restart: unless-stopped
+    restart: "on-failure:3"
 
 volumes:
   suno-api-src:
-  suno-api-public:

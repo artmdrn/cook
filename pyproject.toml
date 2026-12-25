@@ -5,16 +5,16 @@ description = "Pipeline that turns Telegram recipe posts into AI lyrics, Suno so
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-  "anthropic>=0.40.0",
-  "feedgen>=1.0.0",
-  "jinja2>=3.1.0",
-  "pydantic>=2.8.0",
-  "pydantic-settings>=2.4.0",
-  "python-dateutil>=2.9.0",
-  "python-dotenv>=1.0.0",
-  "requests>=2.32.0",
-  "telethon>=1.36.0",
+  "anthropic>=2.25,<3",
+  "feedgen>=1.0.0,<2",
+  "pydantic>=2.8.0,<3",
+  "pydantic-settings>=2.4.0,<3",
+  "requests>=2.32.0,<3",
+  "telethon>=1.36.0,<2",
 ]
+
+[project.optional-dependencies]
+dev = ["pytest>=9,<10", "ruff"]
 
 [project.scripts]
 recipe-songcast = "recipe_songcast.cli:main"
@@ -24,8 +24,11 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.ruff]
-line-length = 100
+line-length = 110
 src = ["src"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

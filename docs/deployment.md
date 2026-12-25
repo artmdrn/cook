@@ -1,57 +1,40 @@
-# Cantor deployment notes
+# How Cantor gets its songs
 
-## Target architecture
+To install it, see [deploy-now.md](deploy-now.md).
 
-- Oracle runs the Cantor Python pipeline on a systemd timer.
-- Oracle also runs a self-hosted Suno gateway based on `gcui-art/suno-api`.
-- Cloudflare manages DNS for `cantor.m-d-r-n.com` and points it to the static feed/audio host or Oracle origin.
-- The public podcast feed URL is `https://cantor.m-d-r-n.com/feed.xml`.
+## By hand: `SUNO_PROVIDER=manual`, the default
 
-## Suno gateway choice
-
-Use [`gcui-art/suno-api`](https://github.com/gcui-art/suno-api) as the first self-hosted gateway candidate. Its README documents Docker/local deployment, the required `SUNO_COOKIE` and `TWOCAPTCHA_KEY` variables, `/api/custom_generate` for custom-mode songs, `/api/get` for polling clip status, and `/api/get_limit` for checking quota.
-
-Start it on Oracle with:
+For every new recipe Cantor writes `inbox/<number>.md` with the title, style and lyrics. You create the
+song in Suno, download the MP3 and put it next to that file as `inbox/<number>.mp3`. The next run
+publishes it.
 
 ```bash
-cp .env.suno.example .env.suno
-# fill SUNO_COOKIE and TWOCAPTCHA_KEY
+ssh ubuntu@YOUR_SERVER_IP 'cat /opt/cantor/inbox/*.md'
+scp song.mp3 ubuntu@YOUR_SERVER_IP:/opt/cantor/inbox/1234.mp3
+```
+
+## With an unofficial gateway: `SUNO_PROVIDER=gcui-art/suno-api`
+
+[`gcui-art/suno-api`](https://github.com/gcui-art/suno-api) orders songs without you. Know what it is:
+
+- It signs in with your browser cookie and pays 2Captcha to solve Suno's captchas. Read
+  [Suno's terms](https://suno.com/terms) first: this may cost you the account.
+- Its own README calls it unofficial, "for learning and research purposes only".
+- It breaks when Suno changes its site.
+
+```bash
+cp .env.suno.example .env.suno && chmod 600 .env.suno   # fill it in
 docker compose -f docker-compose.oracle.yml up -d
-curl http://127.0.0.1:3000/api/get_limit
+curl http://127.0.0.1:3000/api/get_limit                # shows the remaining credits
 ```
 
-## Cantor timer on Oracle
+Then set `SUNO_PROVIDER=gcui-art/suno-api` and `SUNO_API_BASE_URL=http://127.0.0.1:3000` in `.env`.
 
-Install the Python package in `/opt/cantor`, copy `.env.example` to `.env`, and fill the Telegram, Anthropic, and Suno values.
+Cantor's side is tested against an imitation of this gateway, not against the real one.
 
-```bash
-cd /opt/cantor
-python -m venv .venv
-. .venv/bin/activate
-pip install -e .
-cp .env.example .env
-```
+## With your own adapter: `SUNO_PROVIDER=generic`
 
-Persist these directories between runs:
-
-- `.cache/` for the Telegram session.
-- `state/` for processed episode metadata.
-- `public/` for generated audio and the RSS feed.
-
-Install the timer:
-
-```bash
-sudo cp deploy/systemd/cantor.service /etc/systemd/system/cantor.service
-sudo cp deploy/systemd/cantor.timer /etc/systemd/system/cantor.timer
-sudo systemctl daemon-reload
-sudo systemctl enable --now cantor.timer
-```
-
-## Cloudflare domain management
-
-In Cloudflare DNS for `m-d-r-n.com`, create `cantor` as either:
-
-1. A proxied `CNAME` to Cloudflare Pages/R2/static hosting, or
-2. A proxied `A`/`AAAA` record to the Oracle instance if Oracle serves `public/` directly.
-
-Set `PUBLIC_BASE_URL=https://cantor.m-d-r-n.com` before publishing the first feed so RSS enclosure URLs are stable.
+Cantor sends `POST {SUNO_API_BASE_URL}/songs` with `Authorization: Bearer {SUNO_API_KEY}` and
+`{"title", "lyrics", "style", "tags"}`, waits up to 10 minutes, and expects
+`{"audio_url": "https://…/song.mp3", "duration_seconds": 183}`. Use this for any music service with an
+official API.

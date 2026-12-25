@@ -1,7 +1,9 @@
 .venv/
 .env
+.env.suno
 .cache/
 __pycache__/
 *.pyc
-public/*.mp3
+inbox/
+public/
 state/
